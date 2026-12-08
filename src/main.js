@@ -1,46 +1,108 @@
-import { createIcons, ScanLine, History, CircleHelp, Camera, ImageUp, ArrowRight, SwitchCamera, LockKeyhole, Info, FileScan, Barcode, CircleCheck, Lightbulb, ShieldCheck, Download, Trash2, Search, HardDrive, Sparkles, X, QrCode, Copy, Square, Pause } from 'lucide';
-const icons = { ScanLine, History, CircleHelp, Camera, ImageUp, ArrowRight, SwitchCamera, LockKeyhole, Info, FileScan, Barcode, CircleCheck, Lightbulb, ShieldCheck, Download, Trash2, Search, HardDrive, Sparkles, X, QrCode, Copy, Square, Pause };
+import { createIcons, ScanLine, History, CircleHelp, Camera, ImageUp, ArrowRight, SwitchCamera, LockKeyhole, Info, Barcode, CircleCheck, ShieldCheck, Download, Trash2, HardDrive, X, Square, Pause, Package, ListChecks, CircleX, RotateCcw } from 'lucide';
 import { BrowserMultiFormatReader } from '@zxing/browser';
 import { BarcodeFormat, DecodeHintType } from '@zxing/library';
 import './style.css';
-const icon = (name, cls='') => `<i data-lucide="${name}" class="${cls}"></i>`;
-const $ = s => document.querySelector(s);
-const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let history = []; try { history = JSON.parse(localStorage.getItem('scanly-history') || '[]'); if (!Array.isArray(history)) history=[]; history=history.filter(x=>typeof x.value==='string' && typeof x.format==='string' && typeof x.id==='string' && Number.isFinite(x.time)); } catch {}
-let mode='camera', controls, active=false, busy=false, result=null, search='', filter='all', sound=true, scanTimer, cameraId='', cameraRequest=0, imageRequest=0;
+const icons = { ScanLine, History, CircleHelp, Camera, ImageUp, ArrowRight, SwitchCamera, LockKeyhole, Info, Barcode, CircleCheck, ShieldCheck, Download, Trash2, HardDrive, X, Square, Pause, Package, ListChecks, CircleX, RotateCcw };
+const icon = name => `<i data-lucide="${name}"></i>`;
+const $ = selector => document.querySelector(selector);
+const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const storageKey = 'scanly-inspection-v1';
+const validEntry = item => item && typeof item.value === 'string' && item.value.length > 0 && typeof item.id === 'string' && typeof item.format === 'string' && Number.isFinite(item.time);
+const cleanEntry = ({id,value,format,time}) => ({id,value,format,time});
+let items = [], reference = null, judgment = null;
+try {
+ const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+ if (Array.isArray(saved?.items)) items = saved.items.filter(validEntry).map(cleanEntry);
+ if (validEntry(saved?.reference)) reference = cleanEntry(saved.reference);
+} catch {}
+let mode = 'camera', target = 'shelf', controls, active = false, busy = false;
+let sound = true, scanTimer, cameraId = '', cameraRequest = 0, imageRequest = 0;
 const hints = new Map([[DecodeHintType.TRY_HARDER,true]]);
 const reader = new BrowserMultiFormatReader(hints,150);
-$('#app').innerHTML=`
-<header class="header"><div class="header-inner"><a class="brand" href="./" aria-label="Scanly ホーム"><span class="brand-icon">${icon('scan-line')}</span>scanly<span class="brand-dot">.</span></a><nav><a class="nav-link current" href="#scanner">${icon('scan-line')}スキャナー</a><a class="nav-link" href="#history">${icon('history')}読み取り履歴</a></nav><button class="help-btn" id="help">${icon('circle-help')}<span>使い方</span></button></div></header>
-<main><section class="intro"><div class="eyebrow"><span></span> SIMPLE. FAST. PRIVATE.</div><h1>ボタンを押して、<span>1件ずつ読み取り。</span></h1><p>読み取った情報を、まとめてCSVに。<br class="mobile-break">画像は保存せず、コード・形式・日時だけを残します。</p></section>
+$('#app').innerHTML = `
+<header class="header"><div class="header-inner"><a class="brand" href="./" aria-label="Scanly ホーム"><span class="brand-icon">${icon('scan-line')}</span>scanly<span class="brand-dot">.</span></a><nav><a class="nav-link current" href="#scanner">${icon('scan-line')}棚の照合</a><a class="nav-link" href="#shelf-list">${icon('list-checks')}箱のリスト</a></nav><button class="help-btn" id="help">${icon('circle-help')}<span>使い方</span></button></div></header>
+<main><section class="intro"><div class="eyebrow"><span></span> SHELF BARCODE CHECK</div><h1>棚の箱を、<span>まとめて照合。</span></h1><p>箱を1個ずつ登録 → 照合用バーコードを読み取り → 「判定」<br>全件一致なら OK、1件でも違えば NG。</p><div class="workflow"><span><b>1</b>棚の箱を登録</span><i>→</i><span><b>2</b>照合用を読み取り</span><i>→</i><span><b>3</b>判定する</span></div></section>
 <div class="workspace" id="scanner"><section class="scanner-card card"><div class="card-heading"><div><span class="small-symbol">${icon('scan-line')}</span><h2>バーコードを読み取る</h2></div><span class="ready-status"><span></span><span id="scan-status">準備完了</span></span></div>
+<div class="target-tabs" role="group" aria-label="読み取り先"><button id="shelf-target" class="target selected" aria-pressed="true">${icon('package')}<span>1 棚の箱 <b id="target-count">0</b></span></button><button id="reference-target" class="target" aria-pressed="false">${icon('barcode')}<span>2 照合用</span></button></div>
+<p class="target-description" id="target-description">箱を1個ずつスキャンしてリストに追加します。個数の上限はありません。</p>
 <div class="tabs" role="tablist" aria-label="読み取り方法"><button role="tab" aria-selected="true" class="tab selected" id="camera-tab">${icon('camera')}カメラで読み取る</button><button role="tab" aria-selected="false" class="tab" id="image-tab">${icon('image-up')}画像から読み取る</button></div>
-<div class="scan-body"><div class="viewfinder" id="viewfinder"><div class="camera-pattern"></div><video id="video" muted playsinline></video><div class="camera-empty" id="camera-empty"><span class="camera-orb">${icon('camera')}</span><h3 id="empty-title">カメラの準備はできていますか？</h3><p id="empty-desc">下のボタンを押して、カメラへのアクセスを許可してください</p></div><div class="scan-frame"><b></b><b></b><b></b><b></b><div class="scan-line"></div></div><div class="view-label">${icon('scan-line')}<span id="view-label">バーコードを枠内に合わせてください</span></div><input type="file" id="file-input" accept="image/*" hidden/></div>
-<div class="action-row"><button class="primary-btn" id="start">${icon('camera')}<span>スキャンする</span>${icon('arrow-right')}</button><button class="secondary-btn" id="camera-switch" title="カメラを切り替える" aria-label="カメラを切り替える">${icon('switch-camera')}</button></div><p class="scan-note" id="scan-note">${icon('lock-keyhole')}画像は保存せず、読み取った情報だけを記録します</p><div class="error" id="error" role="alert" hidden></div>
-<div class="scan-options"><span class="single-scan-note">1回のスキャンで1件を記録</span><label><input id="sound" type="checkbox" checked/><span class="toggle"></span>読み取り音</label><span class="option-info" title="JAN・EAN・UPC・Code 128・QRコードなどに対応">${icon('info')}</span></div></div></section>
-<aside class="right-column"><section class="result-card card"><div class="card-heading"><div><span class="small-symbol">${icon('file-scan')}</span><h2>読み取り結果</h2></div><span class="live-badge">LIVE</span></div><div id="result-body" class="result-body"><div class="result-placeholder"><span class="result-icon">${icon('barcode')}</span><h3>スキャンを待っています</h3><p>読み取ったバーコードの情報が<br>ここに表示されます</p></div></div><div class="result-footer">${icon('circle-check')}読み取った情報は履歴からCSVに出力できます</div></section>
-<section class="tips-card"><span class="tip-icon">${icon('lightbulb')}</span><div><h3>読み取りのヒント</h3><ul><li>明るい場所でスキャンしましょう</li><li>バーコード全体を枠内に収めてください</li><li>ピントが合うまで少し距離を調整してください</li></ul></div></section>
-<div class="privacy-note">${icon('shield-check')}<div><strong>あなたのデータは、あなたのもの。</strong><p>すべての処理はお使いの端末内で行われます。</p></div></div></aside></div>
-<section class="history-section" id="history"><div class="history-heading"><div><h2>${icon('history')}読み取り履歴 <span id="count">0</span></h2><p>コード・形式・日時を記録。画像は保存されません</p></div><div class="history-actions"><button id="export" class="text-button">${icon('download')}CSVエクスポート</button><button id="clear" class="text-button muted">${icon('trash-2')}すべて削除</button></div></div><div class="history-card card"><div class="history-toolbar"><div class="filters"><button class="filter selected" data-filter="all">すべて</button><button class="filter" data-filter="barcode">バーコード</button><button class="filter" data-filter="qr">QRコード</button></div><label class="search">${icon('search')}<input id="search" placeholder="コードを検索..." aria-label="履歴を検索"/></label></div><div class="table-wrap"><table><thead><tr><th>コード / 内容</th><th>フォーマット</th><th>読み取り日時</th><th class="right">操作</th></tr></thead><tbody id="history-body"></tbody></table></div><div id="history-empty" class="history-empty"></div><div class="history-bottom"><span id="history-total">0 件の読み取り</span><span>${icon('hard-drive')}このデバイスにのみ保存</span></div></div></section>
-<section class="formats"><span>対応フォーマット</span><div><b>JAN / EAN</b><b>UPC</b><b>Code 128</b><b>Code 39</b><b>ITF</b><b>QR Code</b><b>Data Matrix</b><b>ほか</b></div></section>
-<footer><a class="footer-brand" href="./">scanly.</a><span>毎日の「読み取る」を、もっとシンプルに。</span><span class="footer-right">ブラウザで、かんたんスキャン。${icon('sparkles')}</span></footer></main>
-<div id="toast" class="toast" role="status"></div><dialog id="help-dialog"><div class="dialog-heading"><h2>Scanly の使い方</h2><button id="close-help" aria-label="閉じる">${icon('x')}</button></div><ol><li>「スキャンする」を押して、カメラへのアクセスを許可します。</li><li>バーコードを枠内にかざしてください。1件読み取るとカメラが停止します。続けて読み取るときは、もう一度「スキャンする」を押します。10秒で読み取れない場合も自動で停止します。</li><li>画像の場合は「画像から読み取る」で、ファイルを選択またはドロップします。</li><li>読み取ったコード・形式・日時を記録します。「CSVエクスポート」でまとめて保存できます。画像は保存しません。</li></ol><p>カメラには HTTPS または localhost が必要です。読み取りづらい場合は明るさ・距離を調整してください。</p><button class="primary-btn" id="got-it">使ってみる${icon('arrow-right')}</button></dialog>`;
-const refreshIcons=()=>createIcons({icons});
-function toast(message){ $('#toast').textContent=message; $('#toast').classList.add('show'); clearTimeout(toast.timer); toast.timer=setTimeout(()=>$('#toast').classList.remove('show'),2800); }
-function error(message=''){ $('#error').hidden=!message; $('#error').textContent=message; }
-function save(){try{localStorage.setItem('scanly-history',JSON.stringify(history));}catch{toast('ブラウザに履歴を保存できませんでした');}}
-function date(time){return new Intl.DateTimeFormat('ja-JP',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(time);}
-function renderHistory(){let rows=history.filter(x=>(filter==='all'||(filter==='qr'?x.format==='QR_CODE':x.format!=='QR_CODE')) && x.value.toLowerCase().includes(search.toLowerCase())); $('#count').textContent=history.length; $('#history-total').textContent=`${rows.length} 件の読み取り`; $('#export').disabled=!history.length; $('#clear').disabled=!history.length; $('#history-body').innerHTML=rows.map(x=>`<tr><td><span class="table-code-icon">${icon(x.format==='QR_CODE'?'qr-code':'barcode')}</span><span class="code-text" title="${esc(x.value)}">${esc(x.value)}</span></td><td><span class="format-badge">${esc(x.format.replaceAll('_',' '))}</span></td><td class="date">${date(x.time)}</td><td><div class="row-actions"><button data-copy="${x.id}" aria-label="コードをコピー">${icon('copy')}</button><button data-delete="${x.id}" aria-label="この履歴を削除">${icon('trash-2')}</button></div></td></tr>`).join(''); $('#history-empty').hidden=!!rows.length; $('#history-empty').innerHTML=`${icon(history.length?'search':'scan-line')}<strong>${history.length?'該当する履歴がありません':'まだ読み取り履歴がありません'}</strong><p>${history.length?'検索条件を変えてお試しください':'最初のバーコードをスキャンしてみましょう'}</p>`; refreshIcons(); }
-async function copy(value){try {await navigator.clipboard.writeText(value); toast('コードをコピーしました');}catch{toast('コピーできませんでした。結果のテキストを選択してください');}}
-function beep(){if(!sound)return;try{const audio=new(window.AudioContext||window.webkitAudioContext)(); const osc=audio.createOscillator(), gain=audio.createGain();osc.connect(gain);gain.connect(audio.destination);osc.frequency.value=1046;gain.gain.value=.06;osc.start();osc.stop(audio.currentTime+.1);osc.onended=()=>audio.close();}catch{}}
-function record(decoded){const value=decoded.getText(), format=BarcodeFormat[decoded.getBarcodeFormat()]||'UNKNOWN';result={id:crypto.randomUUID(),value,format,time:Date.now()};history.unshift(result);history=history.slice(0,200);save();renderHistory();$('#result-body').innerHTML=`<div class="success-label">${icon('circle-check')}読み取り成功</div><span class="format-badge">${esc(format.replaceAll('_',' '))}</span><div class="result-value">${esc(value)}</div><div class="result-time">${date(result.time)}</div><button class="copy-result" id="copy-result">${icon('copy')}コードをコピー</button>`;$('#copy-result').onclick=()=>copy(value);refreshIcons();beep();}
-function updateButton(){
- $('#start').innerHTML=mode==='image'
-  ?`${icon('image-up')}<span>${busy?'読み取り中…':'画像を選択する'}</span>${icon('arrow-right')}`
-  :`${icon(active?'square':'scan-line')}<span>${active?'スキャンをキャンセル':busy?'カメラを準備中…':'スキャンする'}</span>${icon(active?'pause':'arrow-right')}`;
- $('#start').disabled=busy;
- $('#camera-switch').hidden=mode==='image';
- $('#camera-switch').disabled=busy;
+<div class="scan-body"><div class="viewfinder" id="viewfinder"><div class="camera-pattern"></div><video id="video" muted playsinline></video><div class="camera-empty" id="camera-empty"><span class="camera-orb">${icon('camera')}</span><h3 id="empty-title">棚の箱のバーコードをかざしてください</h3><p id="empty-desc">ボタンを押すたびに1件だけ読み取り、自動で停止します</p></div><div class="scan-frame"><b></b><b></b><b></b><b></b><div class="scan-line"></div></div><div class="view-label">${icon('scan-line')}<span id="view-label">箱のバーコード全体を枠内に合わせてください</span></div><input type="file" id="file-input" accept="image/*" hidden/></div>
+<div class="action-row"><button class="primary-btn" id="start"></button><button class="secondary-btn" id="camera-switch" title="カメラを切り替える" aria-label="カメラを切り替える">${icon('switch-camera')}</button></div><div class="last-scan" id="last-scan" role="status" hidden></div><p class="scan-note">${icon('lock-keyhole')}画像は保存せず、読み取った情報だけを記録します</p><div class="error" id="error" role="alert" hidden></div>
+<div class="scan-options"><span class="single-scan-note">1回の操作で1件を記録</span><label><input id="sound" type="checkbox" checked/><span class="toggle"></span>読み取り音</label><span class="option-info" title="同じ番号の箱も、スキャンするたびに1個として追加します">${icon('info')}</span></div></div></section>
+<aside class="right-column"><section class="card reference-card"><div class="card-heading"><div><span class="step-number">2</span><h2>照合用バーコード</h2></div><span class="live-badge">基準</span></div><div class="reference-body" id="reference-body"></div><div class="reference-actions"><button id="choose-reference" class="copy-result">${icon('scan-line')}照合用の読み取りに切り替える</button><button id="clear-reference" class="text-button" hidden>${icon('trash-2')}照合用を削除</button></div></section>
+<section class="card judgment-card"><div class="card-heading"><div><span class="step-number">3</span><h2>照合判定</h2></div></div><div class="judgment-body"><div id="judgment-result" class="judgment-result pending" role="status" aria-live="polite"></div><p id="judge-hint" class="judge-hint"></p><button id="judge" class="primary-btn judge-button">${icon('list-checks')}判定する</button></div></section>
+<div class="privacy-note">${icon('shield-check')}<div><strong>画像・カメラ映像は保存しません。</strong><p>箱のリストと照合用の番号は、このブラウザに保存されます。</p></div></div></aside></div>
+<section class="history-section inspection-list" id="shelf-list"><div class="history-heading"><div><h2>${icon('package')}棚の箱のリスト <span id="count">0</span></h2><p>同じ番号も1個ずつ登録。照合用の番号はリストに入りません。</p></div><div class="history-actions"><button id="export" class="text-button">${icon('download')}CSVエクスポート</button><button id="reset" class="text-button muted">${icon('rotate-ccw')}新しい棚を始める</button></div></div><div class="history-card card"><div class="table-wrap"><table class="inspection-table"><thead><tr><th>箱</th><th>バーコード番号</th><th>判定</th><th>操作</th></tr></thead><tbody id="shelf-body"></tbody></table></div><div id="shelf-empty" class="history-empty">${icon('package')}<strong>まだ箱が登録されていません</strong><p>棚の箱を1個ずつスキャンしてください</p></div><div class="history-bottom"><span id="shelf-total">0 個の箱</span><span>${icon('hard-drive')}このデバイスにのみ保存</span></div></div></section>
+<div id="storage-warning" class="storage-warning" role="alert" hidden></div><footer><a class="footer-brand" href="./">scanly.</a><span>棚の箱を1個ずつ、確実に照合。</span></footer></main>
+<div id="toast" class="toast" role="status"></div><dialog id="help-dialog"><div class="dialog-heading"><h2>棚の照合の使い方</h2><button id="close-help" aria-label="閉じる">${icon('x')}</button></div><ol><li>「1 棚の箱」を選び、「箱を1個スキャン」を押して棚の箱を1個ずつ登録します。同じ番号も別の箱として追加します。</li><li>「2 照合用」に切り替えて、基準となるバーコードを1件読み取ります。</li><li>「判定する」を押します。すべての箱の番号が照合用と完全に一致すれば OK、1件でも違えば NG です。先頭の0を含め、番号をそのまま比較します。</li><li>箱の追加・削除や照合用の変更後は、もう一度「判定する」を押してください。</li><li>CSVに保存できます。次の棚を確認するときは「新しい棚を始める」でリセットします。</li></ol><p>1回のスキャンで1件だけ読み取り、成功または10秒でカメラを停止します。画像は保存しません。</p><button class="primary-btn" id="got-it">使ってみる${icon('arrow-right')}</button></dialog>`;
+const refreshIcons = () => createIcons({icons});
+function toast(message) {
+ $('#toast').textContent = message; $('#toast').classList.add('show');
+ clearTimeout(toast.timer); toast.timer = setTimeout(() => $('#toast').classList.remove('show'),3500);
+}
+function error(message = '') { $('#error').hidden = !message; $('#error').textContent = message; }
+function save() {
+ try { localStorage.setItem(storageKey,JSON.stringify({items,reference})); $('#storage-warning').hidden = true; }
+ catch { $('#storage-warning').hidden = false; $('#storage-warning').textContent = '端末の保存容量が足りません。現在のリストは画面上にありますが、再読み込みで失われるため、ページを閉じる前にCSVを保存してください。'; }
+}
+function date(time) { return new Intl.DateTimeFormat('ja-JP',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(time); }
+function render() {
+ $('#count').textContent = items.length;
+ $('#target-count').textContent = items.length;
+ $('#shelf-total').textContent = `${items.length} 個の箱`;
+ $('#shelf-empty').hidden = items.length > 0;
+ $('#export').disabled = items.length === 0 || active || busy;
+ $('#reset').disabled = items.length === 0 && !reference;
+ $('#reference-body').innerHTML = reference
+  ? `<span class="format-badge">${esc(reference.format.replaceAll('_',' '))}</span><div class="reference-value">${esc(reference.value)}</div><p class="result-time">${date(reference.time)} に読み取り</p>`
+  : `<div class="reference-empty">${icon('barcode')}<p>照合用バーコードを<br>1件スキャンしてください</p></div>`;
+ $('#clear-reference').hidden = !reference;
+ $('#shelf-body').innerHTML = items.map((item,index) => {
+  const matches = judgment && item.value === reference.value;
+  const status = !judgment ? '未判定' : matches ? '一致' : '不一致';
+  return `<tr class="${judgment && !matches ? 'mismatch-row' : ''}"><td>${index + 1}</td><td><span class="shelf-code">${esc(item.value)}</span><small class="item-format">${esc(item.format.replaceAll('_',' '))} · ${date(item.time)}</small></td><td><span class="match-badge ${!judgment ? 'pending' : matches ? 'matched' : 'unmatched'}">${status}</span></td><td><button class="delete-item" data-delete="${item.id}" aria-label="${index + 1}個目の箱を削除">${icon('trash-2')}</button></td></tr>`;
+ }).join('');
+ const ready = items.length > 0 && !!reference;
+ $('#judge').disabled = !ready || active || busy;
+ const output = $('#judgment-result');
+ output.className = `judgment-result ${judgment ? judgment.ok ? 'ok' : 'ng' : 'pending'}`;
+ output.innerHTML = judgment
+  ? `${icon(judgment.ok ? 'circle-check' : 'circle-x')}<strong>${judgment.ok ? 'OK' : 'NG'}</strong><p>${judgment.ok ? `${items.length} 個すべて一致しました` : `${judgment.mismatches} / ${items.length} 個の番号が違います`}</p><small>${date(judgment.time)} に判定</small>`
+  : `${icon('list-checks')}<strong>未判定</strong><p>箱のリストと照合用を準備してください</p>`;
+ $('#judge-hint').textContent = judgment ? '登録内容を変更すると、もう一度判定が必要です。'
+  : !items.length ? 'まず棚の箱を1個以上登録してください。'
+  : !reference ? '照合用バーコードを読み取ってください。'
+  : '準備ができました。「判定する」を押してください。';
+ refreshIcons();
+}
+function dataChanged() { judgment = null; save(); render(); }
+function beep() {
+ if (!sound) return;
+ try {
+  const audio = new (window.AudioContext || window.webkitAudioContext)();
+  const osc = audio.createOscillator(), gain = audio.createGain();
+  osc.connect(gain); gain.connect(audio.destination); osc.frequency.value = 1046; gain.gain.value = .06;
+  osc.start(); osc.stop(audio.currentTime + .1); osc.onended = () => audio.close();
+ } catch {}
+}
+function record(decoded, destination = target) {
+ const entry = {id:crypto.randomUUID(),value:decoded.getText(),format:BarcodeFormat[decoded.getBarcodeFormat()] || 'UNKNOWN',time:Date.now()};
+ if (!entry.value) { error('空のバーコードは登録できません。'); return; }
+ if (destination === 'shelf') items.push(entry); else reference = entry;
+ dataChanged();
+ $('#last-scan').hidden = false;
+ $('#last-scan').innerHTML = `${icon('circle-check')}<div><strong>${destination === 'shelf' ? `${items.length} 個目の箱を追加しました` : '照合用を読み取りました'}</strong><span>${esc(entry.value)}</span></div>`;
+ beep();
+ toast(destination === 'shelf' ? `${items.length} 個目を追加しました。次の箱も1個ずつスキャンしてください。` : '照合用を読み取りました。「判定する」で照合できます。');
+}
+function updateButton() {
+ $('#start').innerHTML = mode === 'image'
+  ? `${icon('image-up')}<span>${busy ? '読み取り中…' : target === 'shelf' ? '箱の画像を選択' : '照合用の画像を選択'}</span>${icon('arrow-right')}`
+  : `${icon(active ? 'square' : 'scan-line')}<span>${active ? 'スキャンをキャンセル' : busy ? 'カメラを準備中…' : target === 'shelf' ? '箱を1個スキャン' : '照合用をスキャン'}</span>${icon(active ? 'pause' : 'arrow-right')}`;
+ $('#start').disabled = busy;
+ $('#camera-switch').hidden = mode === 'image'; $('#camera-switch').disabled = busy;
+ $('#judge').disabled = !items.length || !reference || active || busy;
+ $('#export').disabled = !items.length || active || busy;
  refreshIcons();
 }
 function stop(){
@@ -60,6 +122,7 @@ async function startCamera(){
  if(busy)return;
  if(!navigator.mediaDevices?.getUserMedia){error('この環境ではカメラを利用できません。HTTPS で開くか、画像から読み取ってください。');return;}
  const request=++cameraRequest;
+ const destination=target;
  busy=true;error();updateButton();
  try{
   const constraints={audio:false,video:cameraId?{deviceId:{exact:cameraId}}:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}};
@@ -69,9 +132,9 @@ async function startCamera(){
    // Stop and invalidate this request before accepting its single result.
    callbackControls.stop();
    stop();
-   record(decoded);
+   record(decoded, destination);
    $('#scan-status').textContent='読み取り完了';
-   toast('1件読み取りました。次は「スキャンする」を押してください');
+
   });
   if(request!==cameraRequest){scanControls.stop();return;}
   controls=scanControls;active=true;
@@ -91,34 +154,110 @@ async function startCamera(){
  }finally{
   if(request===cameraRequest){busy=false;updateButton();}
  }
+}function cancelPending() { imageRequest++; stop(); error(); }
+function updateTarget() {
+ $('#shelf-target').classList.toggle('selected',target === 'shelf');
+ $('#reference-target').classList.toggle('selected',target === 'reference');
+ $('#shelf-target').setAttribute('aria-pressed',target === 'shelf');
+ $('#reference-target').setAttribute('aria-pressed',target === 'reference');
+ $('#target-description').textContent = target === 'shelf'
+  ? '箱を1個ずつスキャンしてリストに追加します。個数の上限はありません。'
+  : '基準となるバーコードを1件読み取ります。棚の箱のリストには追加しません。';
+ $('#empty-title').textContent = mode === 'image' ? '画像をここにドロップ' : target === 'shelf' ? '棚の箱のバーコードをかざしてください' : '照合用のバーコードをかざしてください';
+ $('#empty-desc').textContent = mode === 'image' ? 'または下のボタンから画像を選択（20MB以下）' : 'ボタンを押すたびに1件だけ読み取り、自動で停止します';
+ $('#view-label').textContent = target === 'shelf' ? '箱のバーコード全体を枠内に合わせてください' : '照合用バーコード全体を枠内に合わせてください';
+ updateButton();
 }
-function setMode(next){if(mode===next)return;stop();imageRequest++;mode=next;$('#viewfinder').classList.toggle('upload-mode',mode==='image');$('#camera-tab').classList.toggle('selected',mode==='camera');$('#image-tab').classList.toggle('selected',mode==='image');$('#camera-tab').setAttribute('aria-selected',mode==='camera');$('#image-tab').setAttribute('aria-selected',mode==='image');$('#empty-title').textContent=mode==='image'?'画像をここにドロップ':'カメラの準備はできていますか？';$('#empty-desc').textContent=mode==='image'?'または下のボタンから画像を選択（PNG・JPEG・WebP など）':'下のボタンを押して、カメラへのアクセスを許可してください';$('#view-label').textContent=mode==='image'?'バーコードが鮮明に写った画像をお使いください':'バーコードを枠内に合わせてください';error();updateButton();}
-async function readImage(file){
- $('#file-input').value='';
- if(!file)return;
- if(!file.type.startsWith('image/')){error('画像ファイルを選択してください。');return;}
- if(file.size>20*1024*1024){error('20MB以下の画像を選択してください。');return;}
- const request=++imageRequest;
- busy=true;error();updateButton();
- const url=URL.createObjectURL(file), image=new Image();
- $('#scan-status').textContent='解析中';
- try{
-  image.src=url;await image.decode();
-  if(request!==imageRequest)return;
-  const decoded=await new BrowserMultiFormatReader(hints).decodeFromImageElement(image);
-  if(request===imageRequest){record(decoded);$('#scan-status').textContent='読み取り完了';toast('読み取った情報を記録しました。CSVに出力できます');}
- }catch{
-  if(request===imageRequest){error('バーコードを検出できませんでした。明るく鮮明な画像でお試しください。');$('#scan-status').textContent='再試行してください';}
- }finally{
-  image.removeAttribute('src');
-  URL.revokeObjectURL(url);
-  if(request===imageRequest){busy=false;updateButton();}
+function setTarget(next) { if (target === next) return; cancelPending(); target = next; updateTarget(); }
+function setMode(next) {
+ if (mode === next) return;
+ cancelPending(); mode = next;
+ $('#viewfinder').classList.toggle('upload-mode',mode === 'image');
+ for (const name of ['camera','image']) {
+  $(`#${name}-tab`).classList.toggle('selected',mode === name);
+  $(`#${name}-tab`).setAttribute('aria-selected',mode === name);
+ }
+ updateTarget();
+}
+async function readImage(file) {
+ $('#file-input').value = '';
+ if (!file || busy || active) return;
+ if (!file.type.startsWith('image/')) { error('画像ファイルを選択してください。'); return; }
+ if (file.size > 20*1024*1024) { error('20MB以下の画像を選択してください。'); return; }
+ const request = ++imageRequest, destination = target;
+ busy = true; error(); updateButton();
+ const url = URL.createObjectURL(file), image = new Image();
+ $('#scan-status').textContent = '解析中';
+ try {
+  image.src = url; await image.decode();
+  if (request !== imageRequest) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#fff'; context.fillRect(0,0,canvas.width,canvas.height);
+  context.drawImage(image,0,0);
+  let decoded;
+  try { decoded = new BrowserMultiFormatReader(hints).decodeFromCanvas(canvas); }
+  finally { canvas.width = 0; canvas.height = 0; }
+  if (request === imageRequest) { record(decoded,destination); $('#scan-status').textContent = '読み取り完了'; }
+ } catch {
+  if (request === imageRequest) { error('バーコードを検出できませんでした。明るく鮮明な画像でお試しください。'); $('#scan-status').textContent = '再試行してください'; }
+ } finally {
+  image.removeAttribute('src'); URL.revokeObjectURL(url);
+  if (request === imageRequest) { busy = false; updateButton(); }
  }
 }
-$('#camera-tab').onclick=()=>setMode('camera');$('#image-tab').onclick=()=>setMode('image');$('#start').onclick=()=>mode==='camera'?startCamera():$('#file-input').click();$('#file-input').onchange=e=>readImage(e.target.files[0]);$('#sound').onchange=e=>sound=e.target.checked;
-$('#camera-switch').onclick=async()=>{try{if(!active){toast('先にカメラを起動してください');return;}const devices=(await BrowserMultiFormatReader.listVideoInputDevices());if(devices.length<2){toast('切り替え可能なカメラがありません');return;}const current=$('#video').srcObject?.getVideoTracks()[0]?.getSettings().deviceId;cameraId=devices[(devices.findIndex(d=>d.deviceId===current)+1)%devices.length].deviceId;stop();startCamera();}catch{error('カメラ一覧を取得できませんでした。');}};
-const finder=$('#viewfinder');finder.addEventListener('dragover',e=>{if(mode==='image'){e.preventDefault();finder.classList.add('dragging');}});finder.addEventListener('dragleave',()=>finder.classList.remove('dragging'));finder.addEventListener('drop',e=>{e.preventDefault();finder.classList.remove('dragging');if(mode==='image'&&!busy)readImage(e.dataTransfer.files[0]);});
-$('.filters').onclick=e=>{const btn=e.target.closest('[data-filter]');if(!btn)return;filter=btn.dataset.filter;document.querySelectorAll('.filter').forEach(b=>b.classList.toggle('selected',b===btn));renderHistory();};$('#search').oninput=e=>{search=e.target.value;renderHistory();};$('#history-body').onclick=e=>{const copyBtn=e.target.closest('[data-copy]'), delBtn=e.target.closest('[data-delete]');if(copyBtn)copy(history.find(x=>x.id===copyBtn.dataset.copy).value);if(delBtn){history=history.filter(x=>x.id!==delBtn.dataset.delete);save();renderHistory();toast('履歴を削除しました');}};
-$('#clear').onclick=()=>{if(confirm('読み取り履歴をすべて削除しますか？')){history=[];save();renderHistory();toast('すべての履歴を削除しました');}};
-$('#export').onclick=()=>{const cell=x=>'"'+String(x).replace(/^[=+\-@\t\r]/,"'$&").replaceAll('"','""')+'"';const csv='\ufeff'+[['コード','フォーマット','読み取り日時'],...history.map(x=>[x.value,x.format,new Date(x.time).toISOString()])].map(row=>row.map(cell).join(',')).join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}));const link=document.createElement('a');link.href=url;link.download=`scanly-${new Date().toISOString().slice(0,10)}.csv`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('CSVを書き出しました');};
-$('#help').onclick=()=>$('#help-dialog').showModal();$('#close-help').onclick=$('#got-it').onclick=()=>$('#help-dialog').close();$('#help-dialog').onclick=e=>{if(e.target===$('#help-dialog'))$('#help-dialog').close();};window.addEventListener('pagehide',stop);document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop();});renderHistory();refreshIcons();
+$('#shelf-target').onclick = () => setTarget('shelf');
+$('#reference-target').onclick = $('#choose-reference').onclick = () => { setTarget('reference'); $('#scanner').scrollIntoView({block:'start',behavior:'smooth'}); };
+$('#camera-tab').onclick = () => setMode('camera');
+$('#image-tab').onclick = () => setMode('image');
+$('#start').onclick = () => mode === 'camera' ? startCamera() : $('#file-input').click();
+$('#file-input').onchange = event => readImage(event.target.files[0]);
+$('#sound').onchange = event => sound = event.target.checked;
+$('#camera-switch').onclick = async () => {
+ try {
+  if (!active) { toast('スキャン中にカメラを切り替えられます'); return; }
+  const request = cameraRequest;
+  const devices = await BrowserMultiFormatReader.listVideoInputDevices();
+  if (request !== cameraRequest) return;
+  if (devices.length < 2) { toast('切り替え可能なカメラがありません'); return; }
+  const current = $('#video').srcObject?.getVideoTracks()[0]?.getSettings().deviceId;
+  cameraId = devices[(devices.findIndex(device => device.deviceId === current) + 1) % devices.length].deviceId;
+  stop(); startCamera();
+ } catch { error('カメラ一覧を取得できませんでした。'); }
+};
+const finder = $('#viewfinder');
+finder.addEventListener('dragover',event => { if (mode === 'image') { event.preventDefault(); finder.classList.add('dragging'); } });
+finder.addEventListener('dragleave',() => finder.classList.remove('dragging'));
+finder.addEventListener('drop',event => { event.preventDefault(); finder.classList.remove('dragging'); if (mode === 'image') readImage(event.dataTransfer.files[0]); });
+$('#shelf-body').onclick = event => {
+ const button = event.target.closest('[data-delete]'); if (!button) return;
+ cancelPending(); items = items.filter(item => item.id !== button.dataset.delete); dataChanged();
+};
+$('#clear-reference').onclick = () => { cancelPending(); reference = null; dataChanged(); };
+$('#reset').onclick = () => {
+ if (!confirm('箱のリストと照合用をすべて消して、新しい棚を始めますか？')) return;
+ cancelPending(); items = []; reference = null; dataChanged();
+ $('#last-scan').hidden = true; setTarget('shelf'); toast('新しい棚の箱をスキャンしてください');
+};
+$('#judge').onclick = () => {
+ if (!items.length || !reference || active || busy) return;
+ const mismatches = items.reduce((count,item) => count + Number(item.value !== reference.value),0);
+ judgment = {ok:mismatches === 0,mismatches,time:Date.now()}; render();
+};
+$('#export').onclick = () => {
+ if (!items.length || active || busy) return;
+ const cell = value => '"' + String(value).replace(/^[=+\-@\t\r]/,"'$&").replaceAll('"','""') + '"';
+ const rows = [['箱番号','棚のバーコード','形式','読み取り日時','照合用バーコード','箱の判定','全体判定','判定日時'],
+  ...items.map((item,index) => [index+1,item.value,item.format,new Date(item.time).toISOString(),reference?.value || '',judgment ? item.value === reference.value ? '一致' : '不一致' : '未判定',judgment ? judgment.ok ? 'OK' : 'NG' : '未判定',judgment ? new Date(judgment.time).toISOString() : ''])];
+ const csv = '\ufeff' + rows.map(row => row.map(cell).join(',')).join('\r\n');
+ const url = URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}));
+ const link = document.createElement('a'); link.href = url; link.download = `scanly-shelf-${new Date().toISOString().slice(0,10)}.csv`; link.click();
+ setTimeout(() => URL.revokeObjectURL(url),1000); toast('棚のリストと判定をCSVに保存しました');
+};
+$('#help').onclick = () => $('#help-dialog').showModal();
+$('#close-help').onclick = $('#got-it').onclick = () => $('#help-dialog').close();
+$('#help-dialog').onclick = event => { if (event.target === $('#help-dialog')) $('#help-dialog').close(); };
+window.addEventListener('pagehide',cancelPending);
+document.addEventListener('visibilitychange',() => { if (document.hidden) cancelPending(); });
+render(); updateButton();
