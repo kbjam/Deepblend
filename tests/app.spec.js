@@ -3,6 +3,8 @@ import bwip from 'bwip-js';
 import fs from 'node:fs/promises';
 const base = 'http://127.0.0.1:3000';
 const key = 'scanly-inspection-v1';
+const boxCode = (digits='012345678') => `ABCDEF${digits}Z`;
+const refCode = (digits='012345678') => `X${digits}Y`;
 const png = (text,bcid='qrcode') => bwip.toBuffer(bcid === 'qrcode' ? {bcid,text,scale:5,padding:20} : {bcid,text,scale:4,height:25,padding:20});
 async function upload(page,value,bcid) {
  await page.locator('#file-input').setInputFiles({name:'barcode.png',mimeType:'image/png',buffer:await png(value,bcid)});
@@ -19,9 +21,9 @@ async function downloadCsv(page) {
 test('4箱を個別に登録し、判定ボタンで全件一致OK。照合用は箱に混ざらない',async({page})=>{
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  await page.goto(base); await imageMode(page);
- for(let n=1;n<=4;n++) { await upload(page,'4901234567894','ean13'); await expect(page.locator('#count')).toHaveText(String(n)); }
+ for(let n=1;n<=4;n++) { await upload(page,`BOX00${n}012345678TAIL${n}`,'code128'); await expect(page.locator('#count')).toHaveText(String(n)); }
  await expect(page.locator('#judge')).toBeDisabled();
- await reference(page,'4901234567894');
+ await reference(page,refCode());
  await expect(page.locator('#count')).toHaveText('4');
  await expect(page.locator('#judgment-result')).toContainText('未判定');
  await page.locator('#judge').click();
@@ -40,17 +42,17 @@ test('4箱を個別に登録し、判定ボタンで全件一致OK。照合用�
 
 test('1箱でも違えばNG。変更後は未判定に戻り、削除・再判定・照合用変更ができる',async({page})=>{
  await page.goto(base);await imageMode(page);
- for(const code of ['001234','001234','1234','001234']) await upload(page,code);
- await reference(page,'001234');await page.locator('#judge').click();
+ for(const code of [boxCode(),'UVWXYZ012345678T',boxCode('012345679'),boxCode()]) await upload(page,code);
+ await reference(page,refCode());await page.locator('#judge').click();
  await expect(page.locator('#judgment-result strong')).toHaveText('NG');
  await expect(page.locator('#judgment-result')).toContainText('1 / 4');
- await expect(page.locator('.mismatch-row .shelf-code')).toHaveText('1234');
+ await expect(page.locator('.mismatch-row .shelf-code')).toHaveText(boxCode('012345679'));
  const csv=await downloadCsv(page);expect(csv).toContain('"不一致","NG"');
  await page.getByRole('button',{name:'3個目の箱を削除'}).click();
  await expect(page.locator('#judgment-result strong')).toHaveText('未判定');
  expect(await downloadCsv(page)).not.toContain('"NG"');
  await page.locator('#judge').click();await expect(page.locator('#judgment-result strong')).toHaveText('OK');
- await reference(page,'1234');await expect(page.locator('#judgment-result strong')).toHaveText('未判定');
+ await reference(page,refCode('012345679'));await expect(page.locator('#judgment-result strong')).toHaveText('未判定');
  await page.locator('#judge').click();await expect(page.locator('#judgment-result')).toContainText('3 / 3');
  await page.locator('#clear-reference').click();await expect(page.locator('#judge')).toBeDisabled();
  await expect(page.locator('#judgment-result strong')).toHaveText('未判定');
@@ -59,12 +61,12 @@ test('1箱でも違えばNG。変更後は未判定に戻り、削除・再判�
 test('空リスト・照合用なしでは判定できない。追加・再読み込み・棚リセットで判定をやり直す',async({page})=>{
  await page.goto(base);await imageMode(page);
  await expect(page.locator('#judge')).toBeDisabled();await expect(page.locator('#export')).toBeDisabled();
- await reference(page,'ABC');await expect(page.locator('#judge')).toBeDisabled();
- await page.locator('#shelf-target').click();await upload(page,'ABC');await page.locator('#judge').click();
+ await reference(page,refCode());await expect(page.locator('#judge')).toBeDisabled();
+ await page.locator('#shelf-target').click();await upload(page,boxCode());await page.locator('#judge').click();
  await expect(page.locator('#judgment-result strong')).toHaveText('OK');
- await upload(page,'ABC');await expect(page.locator('#judgment-result strong')).toHaveText('未判定');
+ await upload(page,boxCode());await expect(page.locator('#judgment-result strong')).toHaveText('未判定');
  await page.locator('#judge').click();await page.reload();
- await expect(page.locator('#count')).toHaveText('2');await expect(page.locator('.reference-value')).toHaveText('ABC');
+ await expect(page.locator('#count')).toHaveText('2');await expect(page.locator('.reference-value')).toHaveText(refCode());
  await expect(page.locator('#judgment-result strong')).toHaveText('未判定');
  page.on('dialog',dialog=>dialog.accept());await page.locator('#reset').click();
  await expect(page.locator('#count')).toHaveText('0');await expect(page.locator('.reference-value')).toHaveCount(0);
@@ -76,13 +78,13 @@ test('200件を超えても全箱を保持し、古い履歴は棚に取り込�
  await page.goto(base);
  await page.evaluate(({key})=>{
   localStorage.setItem('scanly-history',JSON.stringify([{id:'legacy',value:'OLD',format:'QR_CODE',time:Date.now()}]));
-  const items=Array.from({length:250},(_,i)=>({id:String(i),value:'A',format:'QR_CODE',time:Date.now()}));
-  items[0].value='WRONG';localStorage.setItem(key,JSON.stringify({items,reference:{id:'ref',value:'A',format:'QR_CODE',time:Date.now()}}));
+  const items=Array.from({length:250},(_,i)=>({id:String(i),value:'AAAAAA012345678',format:'QR_CODE',time:Date.now()}));
+  items[0].value='AAAAAA112345678';localStorage.setItem(key,JSON.stringify({items,reference:{id:'ref',value:'R012345678',format:'QR_CODE',time:Date.now()}}));
  },{key});
  await page.reload();await expect(page.locator('#count')).toHaveText('250');
- await imageMode(page);await upload(page,'A');await expect(page.locator('#count')).toHaveText('251');
+ await imageMode(page);await upload(page,boxCode());await expect(page.locator('#count')).toHaveText('251');
  await page.locator('#judge').click();await expect(page.locator('#judgment-result')).toContainText('1 / 251');
- await expect(page.locator('.mismatch-row .shelf-code')).toHaveText('WRONG');
+ await expect(page.locator('.mismatch-row .shelf-code')).toHaveText('AAAAAA112345678');
  await expect(page.locator('#shelf-body')).not.toContainText('OLD');
  const csv=await downloadCsv(page);expect(csv.split('\r\n')).toHaveLength(252);
 });
@@ -101,7 +103,7 @@ async function mockCamera(page,code,delay=0) {
 }
 
 test('カメラ1回につき箱1個。照合用のスキャンは分離され、全トラックが停止する',async({page})=>{
- await mockCamera(page,'SAME');await page.goto(base);
+ await mockCamera(page,'0000000000000000');await page.goto(base);
  await expect(page.locator('#count')).toHaveText('0');
  for(const n of [1,2]){
   await page.getByRole('button',{name:'箱を1個スキャン',exact:true}).click();await expect(page.locator('#count')).toHaveText(String(n));
@@ -109,7 +111,7 @@ test('カメラ1回につき箱1個。照合用のスキャンは分離され、
  }
  await page.waitForTimeout(2800);await expect(page.locator('#count')).toHaveText('2');
  await page.locator('#reference-target').click();await page.getByRole('button',{name:'照合用をスキャン',exact:true}).click();
- await expect(page.locator('.reference-value')).toHaveText('SAME');await expect(page.locator('#count')).toHaveText('2');
+ await expect(page.locator('.reference-value')).toHaveText('0000000000000000');await expect(page.locator('#count')).toHaveText('2');
  await expect(page.locator('video')).toHaveJSProperty('srcObject',null);
  expect(await page.evaluate(()=>window.testTracks.every(track=>track.readyState==='ended'))).toBe(true);
  await page.locator('#judge').click();await expect(page.locator('#judgment-result strong')).toHaveText('OK');
@@ -146,4 +148,39 @@ test('保存容量不足でもリストを切り捨てず、警告してCSV保�
  await expect(page.locator('#count')).toHaveText('1');
  await expect(page.locator('#storage-warning')).toBeVisible();
  expect(await downloadCsv(page)).toContain('00123');
+});
+
+for (const outcome of ['OK','NG']) {
+ test(`判定${outcome}の後に箱だけをクリアし、照合用を残して次の作業を開始できる`,async({page})=>{
+  await page.goto(base);await imageMode(page);
+  await upload(page,boxCode(outcome === 'OK' ? '012345678' : '112345678'));
+  await reference(page,refCode());
+  await expect(page.locator('#next-task')).toBeHidden();
+  await page.locator('#judge').click();await expect(page.locator('#judgment-result strong')).toHaveText(outcome);
+  await page.locator('#next-task').click();
+  await expect(page.locator('#count')).toHaveText('0');
+  await expect(page.locator('.reference-value')).toHaveText(refCode());
+  await expect(page.locator('#judgment-result strong')).toHaveText('未判定');
+  await expect(page.locator('#judge')).toBeDisabled();await expect(page.locator('#export')).toBeDisabled();
+  await expect(page.locator('#next-task')).toBeHidden();
+  await expect(page.locator('#shelf-target')).toHaveAttribute('aria-pressed','true');
+  await page.reload();await expect(page.locator('#count')).toHaveText('0');
+  await expect(page.locator('.reference-value')).toHaveText(refCode());
+  await imageMode(page);await upload(page,boxCode());
+  await page.locator('#judge').click();await expect(page.locator('#judgment-result strong')).toHaveText('OK');
+ });
+}
+
+test('短いデータ同士や数字以外の照合桁はOKにならず、画面とCSVに理由を出す',async({page})=>{
+ await page.goto(base);await imageMode(page);
+ await upload(page,'SHORT');await reference(page,'SHORT');await page.locator('#judge').click();
+ await expect(page.locator('#judgment-result strong')).toHaveText('NG');
+ await expect(page.locator('.comparison-reason')).toContainText('桁不足');
+ expect(await downloadCsv(page)).toContain('桁不足');
+ await page.locator('#next-task').click();await upload(page,boxCode());
+ await reference(page,'X012A45678Y');await page.locator('#judge').click();
+ await expect(page.locator('#judgment-result strong')).toHaveText('NG');
+ await expect(page.locator('.comparison-reason')).toContainText('照合用');
+ await expect(page.locator('.comparison-reason')).toContainText('数字以外');
+ expect(await downloadCsv(page)).toContain('数字以外');
 });

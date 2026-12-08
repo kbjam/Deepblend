@@ -2,6 +2,7 @@ import { createIcons, ScanLine, History, CircleHelp, Camera, ImageUp, ArrowRight
 import { BrowserMultiFormatReader } from '@zxing/browser';
 import { BarcodeFormat, DecodeHintType } from '@zxing/library';
 import './style.css';
+import { extractComparison, compareBox } from './comparison.js';
 const icons = { ScanLine, History, CircleHelp, Camera, ImageUp, ArrowRight, SwitchCamera, LockKeyhole, Info, Barcode, CircleCheck, ShieldCheck, Download, Trash2, HardDrive, X, Square, Pause, Package, ListChecks, CircleX, RotateCcw };
 const icon = name => `<i data-lucide="${name}"></i>`;
 const $ = selector => document.querySelector(selector);
@@ -21,7 +22,7 @@ const hints = new Map([[DecodeHintType.TRY_HARDER,true]]);
 const reader = new BrowserMultiFormatReader(hints,150);
 $('#app').innerHTML = `
 <header class="header"><div class="header-inner"><a class="brand" href="./" aria-label="Scanly ホーム"><span class="brand-icon">${icon('scan-line')}</span>scanly<span class="brand-dot">.</span></a><nav><a class="nav-link current" href="#scanner">${icon('scan-line')}棚の照合</a><a class="nav-link" href="#shelf-list">${icon('list-checks')}箱のリスト</a></nav><button class="help-btn" id="help">${icon('circle-help')}<span>使い方</span></button></div></header>
-<main><section class="intro"><div class="eyebrow"><span></span> SHELF BARCODE CHECK</div><h1>棚の箱を、<span>まとめて照合。</span></h1><p>箱を1個ずつ登録 → 照合用バーコードを読み取り → 「判定」<br>全件一致なら OK、1件でも違えば NG。</p><div class="workflow"><span><b>1</b>棚の箱を登録</span><i>→</i><span><b>2</b>照合用を読み取り</span><i>→</i><span><b>3</b>判定する</span></div></section>
+<main><section class="intro"><div class="eyebrow"><span></span> SHELF BARCODE CHECK</div><h1>棚の箱を、<span>まとめて照合。</span></h1><p>箱を1個ずつ登録 → 照合用バーコードを読み取り → 「判定」<br>箱の7〜15文字目と照合用の2〜10文字目、9桁を比較。</p><div class="workflow"><span><b>1</b>棚の箱を登録</span><i>→</i><span><b>2</b>照合用を読み取り</span><i>→</i><span><b>3</b>判定する</span></div></section>
 <div class="workspace" id="scanner"><section class="scanner-card card"><div class="card-heading"><div><span class="small-symbol">${icon('scan-line')}</span><h2>バーコードを読み取る</h2></div><span class="ready-status"><span></span><span id="scan-status">準備完了</span></span></div>
 <div class="target-tabs" role="group" aria-label="読み取り先"><button id="shelf-target" class="target selected" aria-pressed="true">${icon('package')}<span>1 棚の箱 <b id="target-count">0</b></span></button><button id="reference-target" class="target" aria-pressed="false">${icon('barcode')}<span>2 照合用</span></button></div>
 <p class="target-description" id="target-description">箱を1個ずつスキャンしてリストに追加します。個数の上限はありません。</p>
@@ -30,11 +31,11 @@ $('#app').innerHTML = `
 <div class="action-row"><button class="primary-btn" id="start"></button><button class="secondary-btn" id="camera-switch" title="カメラを切り替える" aria-label="カメラを切り替える">${icon('switch-camera')}</button></div><div class="last-scan" id="last-scan" role="status" hidden></div><p class="scan-note">${icon('lock-keyhole')}画像は保存せず、読み取った情報だけを記録します</p><div class="error" id="error" role="alert" hidden></div>
 <div class="scan-options"><span class="single-scan-note">1回の操作で1件を記録</span><label><input id="sound" type="checkbox" checked/><span class="toggle"></span>読み取り音</label><span class="option-info" title="同じ番号の箱も、スキャンするたびに1個として追加します">${icon('info')}</span></div></div></section>
 <aside class="right-column"><section class="card reference-card"><div class="card-heading"><div><span class="step-number">2</span><h2>照合用バーコード</h2></div><span class="live-badge">基準</span></div><div class="reference-body" id="reference-body"></div><div class="reference-actions"><button id="choose-reference" class="copy-result">${icon('scan-line')}照合用の読み取りに切り替える</button><button id="clear-reference" class="text-button" hidden>${icon('trash-2')}照合用を削除</button></div></section>
-<section class="card judgment-card"><div class="card-heading"><div><span class="step-number">3</span><h2>照合判定</h2></div></div><div class="judgment-body"><div id="judgment-result" class="judgment-result pending" role="status" aria-live="polite"></div><p id="judge-hint" class="judge-hint"></p><button id="judge" class="primary-btn judge-button">${icon('list-checks')}判定する</button></div></section>
+<section class="card judgment-card"><div class="card-heading"><div><span class="step-number">3</span><h2>照合判定</h2></div></div><div class="judgment-body"><div id="judgment-result" class="judgment-result pending" role="status" aria-live="polite"></div><p id="judge-hint" class="judge-hint"></p><p class="comparison-rule">箱の <b>7〜15文字目</b> ↔ 照合用の <b>2〜10文字目</b><br>取り出した9桁が全件一致でOK</p><button id="judge" class="primary-btn judge-button">${icon('list-checks')}判定する</button><button id="next-task" class="copy-result next-task" hidden>${icon('rotate-ccw')}箱リストをクリアして次へ</button><p id="next-task-note" class="next-task-note" hidden>照合用バーコードは残します。CSV保存はクリア前に。</p></div></section>
 <div class="privacy-note">${icon('shield-check')}<div><strong>画像・カメラ映像は保存しません。</strong><p>箱のリストと照合用の番号は、このブラウザに保存されます。</p></div></div></aside></div>
-<section class="history-section inspection-list" id="shelf-list"><div class="history-heading"><div><h2>${icon('package')}棚の箱のリスト <span id="count">0</span></h2><p>同じ番号も1個ずつ登録。照合用の番号はリストに入りません。</p></div><div class="history-actions"><button id="export" class="text-button">${icon('download')}CSVエクスポート</button><button id="reset" class="text-button muted">${icon('rotate-ccw')}新しい棚を始める</button></div></div><div class="history-card card"><div class="table-wrap"><table class="inspection-table"><thead><tr><th>箱</th><th>バーコード番号</th><th>判定</th><th>操作</th></tr></thead><tbody id="shelf-body"></tbody></table></div><div id="shelf-empty" class="history-empty">${icon('package')}<strong>まだ箱が登録されていません</strong><p>棚の箱を1個ずつスキャンしてください</p></div><div class="history-bottom"><span id="shelf-total">0 個の箱</span><span>${icon('hard-drive')}このデバイスにのみ保存</span></div></div></section>
+<section class="history-section inspection-list" id="shelf-list"><div class="history-heading"><div><h2>${icon('package')}棚の箱のリスト <span id="count">0</span></h2><p>同じ番号も1個ずつ登録。照合用の番号はリストに入りません。</p></div><div class="history-actions"><button id="export" class="text-button">${icon('download')}CSVエクスポート</button><button id="reset" class="text-button muted">${icon('rotate-ccw')}全データをリセット</button></div></div><div class="history-card card"><div class="table-wrap"><table class="inspection-table"><thead><tr><th>箱</th><th>バーコード番号</th><th>判定</th><th>操作</th></tr></thead><tbody id="shelf-body"></tbody></table></div><div id="shelf-empty" class="history-empty">${icon('package')}<strong>まだ箱が登録されていません</strong><p>棚の箱を1個ずつスキャンしてください</p></div><div class="history-bottom"><span id="shelf-total">0 個の箱</span><span>${icon('hard-drive')}このデバイスにのみ保存</span></div></div></section>
 <div id="storage-warning" class="storage-warning" role="alert" hidden></div><footer><a class="footer-brand" href="./">scanly.</a><span>棚の箱を1個ずつ、確実に照合。</span></footer></main>
-<div id="toast" class="toast" role="status"></div><dialog id="help-dialog"><div class="dialog-heading"><h2>棚の照合の使い方</h2><button id="close-help" aria-label="閉じる">${icon('x')}</button></div><ol><li>「1 棚の箱」を選び、「箱を1個スキャン」を押して棚の箱を1個ずつ登録します。同じ番号も別の箱として追加します。</li><li>「2 照合用」に切り替えて、基準となるバーコードを1件読み取ります。</li><li>「判定する」を押します。すべての箱の番号が照合用と完全に一致すれば OK、1件でも違えば NG です。先頭の0を含め、番号をそのまま比較します。</li><li>箱の追加・削除や照合用の変更後は、もう一度「判定する」を押してください。</li><li>CSVに保存できます。次の棚を確認するときは「新しい棚を始める」でリセットします。</li></ol><p>1回のスキャンで1件だけ読み取り、成功または10秒でカメラを停止します。画像は保存しません。</p><button class="primary-btn" id="got-it">使ってみる${icon('arrow-right')}</button></dialog>`;
+<div id="toast" class="toast" role="status"></div><dialog id="help-dialog"><div class="dialog-heading"><h2>棚の照合の使い方</h2><button id="close-help" aria-label="閉じる">${icon('x')}</button></div><ol><li>「1 棚の箱」を選び、「箱を1個スキャン」を押して棚の箱を1個ずつ登録します。同じ番号も別の箱として追加します。</li><li>「2 照合用」に切り替えて、基準となるバーコードを1件読み取ります。</li><li>「判定する」を押します。箱データの7〜15文字目と照合用データの2〜10文字目の9桁を比較します。全件一致なら OK、1件でも違えば NG です。桁不足や、取り出した9桁に数字以外があれば NG です。先頭の0もそのまま比較します。</li><li>箱の追加・削除や照合用の変更後は、もう一度「判定する」を押してください。</li><li>CSVに保存できます。判定後に「箱リストをクリアして次へ」を押すと、照合用を残して箱だけを消せます。「全データをリセット」は照合用も消します。</li></ol><p>1回のスキャンで1件だけ読み取り、成功または10秒でカメラを停止します。画像は保存しません。</p><button class="primary-btn" id="got-it">使ってみる${icon('arrow-right')}</button></dialog>`;
 const refreshIcons = () => createIcons({icons});
 function toast(message) {
  $('#toast').textContent = message; $('#toast').classList.add('show');
@@ -46,6 +47,10 @@ function save() {
  catch { $('#storage-warning').hidden = false; $('#storage-warning').textContent = '端末の保存容量が足りません。現在のリストは画面上にありますが、再読み込みで失われるため、ページを閉じる前にCSVを保存してください。'; }
 }
 function date(time) { return new Intl.DateTimeFormat('ja-JP',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(time); }
+function comparisonPreview(value,kind) {
+ const part = extractComparison(value,kind);
+ return `<div class="comparison-preview ${part.valid ? '' : 'invalid'}"><span>${kind === 'box' ? '7〜15' : '2〜10'}文字目</span><code>${esc(part.digits) || '—'}</code>${!part.valid ? `<small>${esc(part.reason)}</small>` : ''}</div>`;
+}
 function render() {
  $('#count').textContent = items.length;
  $('#target-count').textContent = items.length;
@@ -54,21 +59,24 @@ function render() {
  $('#export').disabled = items.length === 0 || active || busy;
  $('#reset').disabled = items.length === 0 && !reference;
  $('#reference-body').innerHTML = reference
-  ? `<span class="format-badge">${esc(reference.format.replaceAll('_',' '))}</span><div class="reference-value">${esc(reference.value)}</div><p class="result-time">${date(reference.time)} に読み取り</p>`
+  ? `<span class="format-badge">${esc(reference.format.replaceAll('_',' '))}</span><div class="reference-value">${esc(reference.value)}</div>${comparisonPreview(reference.value,'reference')}<p class="result-time">${date(reference.time)} に読み取り</p>`
   : `<div class="reference-empty">${icon('barcode')}<p>照合用バーコードを<br>1件スキャンしてください</p></div>`;
  $('#clear-reference').hidden = !reference;
  $('#shelf-body').innerHTML = items.map((item,index) => {
-  const matches = judgment && item.value === reference.value;
+  const comparison = judgment ? compareBox(item.value,reference.value) : null;
+  const matches = comparison?.ok;
   const status = !judgment ? '未判定' : matches ? '一致' : '不一致';
-  return `<tr class="${judgment && !matches ? 'mismatch-row' : ''}"><td>${index + 1}</td><td><span class="shelf-code">${esc(item.value)}</span><small class="item-format">${esc(item.format.replaceAll('_',' '))} · ${date(item.time)}</small></td><td><span class="match-badge ${!judgment ? 'pending' : matches ? 'matched' : 'unmatched'}">${status}</span></td><td><button class="delete-item" data-delete="${item.id}" aria-label="${index + 1}個目の箱を削除">${icon('trash-2')}</button></td></tr>`;
+  return `<tr class="${judgment && !matches ? 'mismatch-row' : ''}"><td>${index + 1}</td><td><span class="shelf-code">${esc(item.value)}</span>${comparisonPreview(item.value,'box')}<small class="item-format">${esc(item.format.replaceAll('_',' '))} · ${date(item.time)}</small>${comparison && !matches ? `<small class="comparison-reason">${esc(comparison.reason)}</small>` : ''}</td><td><span class="match-badge ${!judgment ? 'pending' : matches ? 'matched' : 'unmatched'}">${status}</span></td><td><button class="delete-item" data-delete="${esc(item.id)}" aria-label="${index + 1}個目の箱を削除">${icon('trash-2')}</button></td></tr>`;
  }).join('');
  const ready = items.length > 0 && !!reference;
  $('#judge').disabled = !ready || active || busy;
  const output = $('#judgment-result');
  output.className = `judgment-result ${judgment ? judgment.ok ? 'ok' : 'ng' : 'pending'}`;
  output.innerHTML = judgment
-  ? `${icon(judgment.ok ? 'circle-check' : 'circle-x')}<strong>${judgment.ok ? 'OK' : 'NG'}</strong><p>${judgment.ok ? `${items.length} 個すべて一致しました` : `${judgment.mismatches} / ${items.length} 個の番号が違います`}</p><small>${date(judgment.time)} に判定</small>`
+  ? `${icon(judgment.ok ? 'circle-check' : 'circle-x')}<strong>${judgment.ok ? 'OK' : 'NG'}</strong><p>${judgment.ok ? `${items.length} 個すべて一致しました` : `${judgment.mismatches} / ${items.length} 個が不一致または形式不正です`}</p><small>${date(judgment.time)} に判定</small>`
   : `${icon('list-checks')}<strong>未判定</strong><p>箱のリストと照合用を準備してください</p>`;
+ $('#next-task').hidden = !judgment;
+ $('#next-task-note').hidden = !judgment;
  $('#judge-hint').textContent = judgment ? '登録内容を変更すると、もう一度判定が必要です。'
   : !items.length ? 'まず棚の箱を1個以上登録してください。'
   : !reference ? '照合用バーコードを読み取ってください。'
@@ -240,16 +248,26 @@ $('#reset').onclick = () => {
  cancelPending(); items = []; reference = null; dataChanged();
  $('#last-scan').hidden = true; setTarget('shelf'); toast('新しい棚の箱をスキャンしてください');
 };
+$('#next-task').onclick = () => {
+ if (!judgment) return;
+ cancelPending(); items = []; dataChanged();
+ $('#last-scan').hidden = true; setTarget('shelf');
+ $('#scanner').scrollIntoView({block:'start',behavior:'smooth'});
+ toast('箱リストをクリアしました。照合用は残しています。次の箱をスキャンしてください。');
+};
 $('#judge').onclick = () => {
  if (!items.length || !reference || active || busy) return;
- const mismatches = items.reduce((count,item) => count + Number(item.value !== reference.value),0);
+ const mismatches = items.reduce((count,item) => count + Number(!compareBox(item.value,reference.value).ok),0);
  judgment = {ok:mismatches === 0,mismatches,time:Date.now()}; render();
 };
 $('#export').onclick = () => {
  if (!items.length || active || busy) return;
  const cell = value => '"' + String(value).replace(/^[=+\-@\t\r]/,"'$&").replaceAll('"','""') + '"';
- const rows = [['箱番号','棚のバーコード','形式','読み取り日時','照合用バーコード','箱の判定','全体判定','判定日時'],
-  ...items.map((item,index) => [index+1,item.value,item.format,new Date(item.time).toISOString(),reference?.value || '',judgment ? item.value === reference.value ? '一致' : '不一致' : '未判定',judgment ? judgment.ok ? 'OK' : 'NG' : '未判定',judgment ? new Date(judgment.time).toISOString() : ''])];
+ const rows = [['箱番号','棚のバーコード','形式','読み取り日時','照合用バーコード','箱の照合9桁（7〜15文字目）','照合用の照合9桁（2〜10文字目）','箱の判定','全体判定','判定日時','判定理由'],
+  ...items.map((item,index) => {
+   const comparison = judgment ? compareBox(item.value,reference.value) : null;
+   return [index+1,item.value,item.format,new Date(item.time).toISOString(),reference?.value || '',extractComparison(item.value,'box').digits,reference ? extractComparison(reference.value,'reference').digits : '',comparison ? comparison.ok ? '一致' : '不一致' : '未判定',judgment ? judgment.ok ? 'OK' : 'NG' : '未判定',judgment ? new Date(judgment.time).toISOString() : '',comparison?.reason || ''];
+  })];
  const csv = '\ufeff' + rows.map(row => row.map(cell).join(',')).join('\r\n');
  const url = URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}));
  const link = document.createElement('a'); link.href = url; link.download = `scanly-shelf-${new Date().toISOString().slice(0,10)}.csv`; link.click();
