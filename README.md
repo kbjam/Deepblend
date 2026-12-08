@@ -28,3 +28,8 @@ npx playwright test
 ```
 
 テストは `/usr/bin/chromium` を利用します。必要に応じて `playwright.config.js` のパスを変更してください。
+
+## GitHub Pages で公開
+
+`npm run build:pages` で `docs/` に公開用ファイルを生成します。ソースを変更したらこのコマンドを実行し、`docs/` も一緒にコミットしてください。
+GitHub の Settings → Pages で、Deploy from a branch / main / docs を選びます。iPhone の Safari から公開URLを開き、カメラへのアクセスを許可してください。
