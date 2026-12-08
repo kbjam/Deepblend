@@ -171,16 +171,31 @@ for (const outcome of ['OK','NG']) {
  });
 }
 
-test('短いデータ同士や数字以外の照合桁はOKにならず、画面とCSVに理由を出す',async({page})=>{
+test('短いデータ同士や英数字以外の照合文字はOKにならず、画面とCSVに理由を出す',async({page})=>{
  await page.goto(base);await imageMode(page);
  await upload(page,'SHORT');await reference(page,'SHORT');await page.locator('#judge').click();
  await expect(page.locator('#judgment-result strong')).toHaveText('NG');
  await expect(page.locator('.comparison-reason')).toContainText('桁不足');
  expect(await downloadCsv(page)).toContain('桁不足');
  await page.locator('#next-task').click();await upload(page,boxCode());
- await reference(page,'X012A45678Y');await page.locator('#judge').click();
+ await reference(page,'X012-45678Y');await page.locator('#judge').click();
  await expect(page.locator('#judgment-result strong')).toHaveText('NG');
  await expect(page.locator('.comparison-reason')).toContainText('照合用');
- await expect(page.locator('.comparison-reason')).toContainText('数字以外');
- expect(await downloadCsv(page)).toContain('数字以外');
+ await expect(page.locator('.comparison-reason')).toContainText('英数字以外');
+ expect(await downloadCsv(page)).toContain('英数字以外');
+});
+
+test('英数字混在のバーコードを読み取り、9文字の一致・大文字小文字の違いを画面とCSVで判定する',async({page})=>{
+ await page.goto(base);await imageMode(page);
+ await upload(page,boxCode('0Ab12Cd34'),'code128');
+ await upload(page,'UVWXYZ0Ab12Cd34OTHER','code128');
+ await reference(page,refCode('0Ab12Cd34'));
+ await expect(page.locator('#reference-body .comparison-preview code')).toHaveText('0Ab12Cd34');
+ await expect(page.locator('.comparison-preview.invalid')).toHaveCount(0);
+ await page.locator('#judge').click();await expect(page.locator('#judgment-result strong')).toHaveText('OK');
+ const csv=await downloadCsv(page);expect(csv).toContain('0Ab12Cd34');expect(csv).toContain('照合9文字');expect(csv).toContain('"一致","OK"');
+ await reference(page,refCode('0ab12Cd34'));await page.locator('#judge').click();
+ await expect(page.locator('#judgment-result strong')).toHaveText('NG');
+ await expect(page.locator('#shelf-body .unmatched')).toHaveCount(2);
+ expect(await downloadCsv(page)).toContain('"不一致","NG"');
 });
