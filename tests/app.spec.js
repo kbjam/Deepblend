@@ -199,3 +199,61 @@ test('英数字混在のバーコードを読み取り、9文字の一致・大�
  await expect(page.locator('#shelf-body .unmatched')).toHaveCount(2);
  expect(await downloadCsv(page)).toContain('"不一致","NG"');
 });
+
+for (const viewport of [{width:390,height:844},{width:375,height:667},{width:360,height:640},{width:320,height:568}]) {
+ test(`スマートフォン${viewport.width}×${viewport.height}でスキャン→照合→判定→次へをスクロールせず操作できる`,async({page})=>{
+  await page.setViewportSize(viewport);await mockCamera(page,'0000000000000000');await page.goto(base);
+  async function checkWorkbench(){
+   expect(await page.evaluate(()=>window.scrollY)).toBe(0);
+   expect(await page.locator('body').evaluate(el=>el.scrollWidth)).toBe(viewport.width);
+   const dock=await page.locator('#mobile-dock').boundingBox();
+   for(const selector of ['#shelf-target','#reference-target','#viewfinder','#judgment-result']){
+    const rect=await page.locator(selector).boundingBox();
+    expect(rect.y,selector).toBeGreaterThanOrEqual(0);
+    expect(rect.y+rect.height,selector).toBeLessThanOrEqual(dock.y);
+   }
+   const start=await page.locator('#start').boundingBox();
+   expect(start.y).toBeGreaterThanOrEqual(dock.y);expect(start.y+start.height).toBeLessThanOrEqual(viewport.height);
+  }
+  await checkWorkbench();
+  await page.locator('#start').click();await expect(page.locator('#dock-count')).toHaveText('1');
+  await page.locator('#start').click();await expect(page.locator('#dock-count')).toHaveText('2');await checkWorkbench();
+  await page.locator('#reference-target').click();expect(await page.evaluate(()=>window.scrollY)).toBe(0);
+  await page.locator('#start').click();await expect(page.locator('.reference-summary code')).toHaveText('000000000');await checkWorkbench();
+  await page.locator('#judge').click();await expect(page.locator('#judgment-result strong')).toHaveText('OK');await checkWorkbench();
+  await expect(page.locator('#next-task')).toBeInViewport();
+  await page.screenshot({path:`tests/workbench-${viewport.width}.png`});
+  const downloaded=page.waitForEvent('download');await page.locator('#quick-export').click();
+  expect(await fs.readFile(await (await downloaded).path(),'utf8')).toContain('"一致","OK"');
+  await page.locator('#next-task').click();await expect(page.locator('#dock-count')).toHaveText('0');
+  await expect(page.locator('#shelf-target')).toHaveAttribute('aria-pressed','true');await checkWorkbench();
+ });
+}
+
+test('モバイルのリストは必要時に開き、長いリストでも操作ボタンを使える',async({page})=>{
+ await page.setViewportSize({width:375,height:667});await mockCamera(page,'0000000000000000');
+ await page.goto(base);await page.evaluate(({key})=>{
+  const items=Array.from({length:80},(_,i)=>({id:String(i),value:'ABCDEF012345678Z',format:'CODE_128',time:Date.now()}));
+  localStorage.setItem(key,JSON.stringify({items,reference:{id:'ref',value:'X012345678Y',format:'CODE_128',time:Date.now()}}));
+ },{key});await page.reload();
+ await expect(page.locator('#shelf-list-content')).toBeHidden();
+ await page.locator('#quick-list').click();await expect(page.locator('#shelf-list-content')).toBeVisible();
+ const list=page.locator('.inspection-list .table-wrap');
+ expect(await list.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
+ await expect(page.locator('#start')).toBeInViewport();await expect(page.locator('#judge')).toBeInViewport();
+ await page.locator('#start').click();await expect(page.locator('#dock-count')).toHaveText('81');
+ await expect(page.locator('#shelf-list-content')).toBeHidden();
+ expect(await page.evaluate(()=>window.scrollY)).toBe(0);
+ await page.locator('#quick-list').click();
+ await page.locator('#judge').click();
+ await expect(page.locator('#judgment-result strong')).toHaveText('NG');
+ await expect(page.locator('#judgment-result')).toBeInViewport();
+ await expect(page.locator('#shelf-list-content')).toBeHidden();
+ expect(await page.evaluate(()=>window.scrollY)).toBe(0);
+ await expect(page.locator('#toast')).not.toHaveClass(/show/);
+ await page.locator('#quick-list').click();
+ await page.getByRole('button',{name:'1個目の箱を削除',exact:true}).click();await expect(page.locator('#dock-count')).toHaveText('80');
+ await page.locator('#toggle-list').click();await expect(page.locator('#shelf-list-content')).toBeHidden();
+ await page.setViewportSize({width:1024,height:768});
+ await expect(page.locator('#shelf-list-content')).toBeVisible();await expect(page.locator('.action-row #start')).toBeVisible();
+});
