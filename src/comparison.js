@@ -1,17 +1,17 @@
-// Positions in the specification are 1-based and inclusive.
-export function extractComparison(value, kind) {
- const [start,end] = kind === 'box' ? [6,15] : [1,10];
- const segment = value.slice(start,end);
- const reason = value.length < end ? `桁不足（${end}文字以上必要）`
+// Reference positions are 1-based and inclusive: characters 2 through 10.
+export function extractReference(value) {
+ const characters = Array.from(value);
+ const segment = characters.slice(1,10).join('');
+ const reason = characters.length < 10 ? '桁不足（10文字以上必要）'
   : !/^[A-Za-z0-9]{9}$/.test(segment) ? '照合する9文字に半角英数字以外を含む' : '';
  return {segment, valid:!reason, reason};
 }
 
 export function compareBox(boxValue, referenceValue) {
- const box = extractComparison(boxValue,'box');
- const reference = extractComparison(referenceValue,'reference');
- const reason = !box.valid ? `箱：${box.reason}`
-  : !reference.valid ? `照合用：${reference.reason}`
-  : box.segment !== reference.segment ? '9文字が不一致' : '';
- return {ok:!reason, box, reference, reason};
+ const reference = extractReference(referenceValue);
+ if (!reference.valid) return {ok:false,reference,matched:'',matchStart:null,reason:`照合用：${reference.reason}`};
+ const index = boxValue.indexOf(reference.segment);
+ const ok = index !== -1;
+ const reason = ok ? '' : Array.from(boxValue).length < 9 ? '箱：桁不足（9文字以上必要）' : '箱データ内に照合用の9文字が含まれていません';
+ return {ok,reference,matched:ok ? reference.segment : '',matchStart:ok ? Array.from(boxValue.slice(0,index)).length + 1 : null,reason};
 }

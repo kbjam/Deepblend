@@ -257,3 +257,35 @@ test('モバイルのリストは必要時に開き、長いリストでも操�
  await page.setViewportSize({width:1024,height:768});
  await expect(page.locator('#shelf-list-content')).toBeVisible();await expect(page.locator('.action-row #start')).toBeVisible();
 });
+
+test('箱の位置を問わず9文字が含まれればOK、画面とCSVの一致位置も正しい',async({page})=>{
+ const values=['0Ab12Cd34','Z0Ab12Cd34END','PREFIX0Ab12Cd34','LONGER-BOX-PREFIX-0Ab12Cd34TAIL'];
+ await page.goto(base);await imageMode(page);
+ for(const value of values)await upload(page,value,'code128');
+ await reference(page,'X0Ab12Cd34REFERENCE');
+ await expect(page.locator('#judgment-result strong')).toHaveText('未判定');
+ await page.locator('#judge').click();await expect(page.locator('#judgment-result strong')).toHaveText('OK');
+ await expect(page.locator('#shelf-body .matched')).toHaveCount(4);
+ const cells=page.locator('#shelf-body .comparison-preview');
+ for(const [index,position] of [1,2,7,19].entries()){
+  await expect(cells.nth(index).locator('code')).toHaveText('0Ab12Cd34');
+  await expect(cells.nth(index)).toContainText(`${position}文字目から一致`);
+ }
+ const csv=await downloadCsv(page);
+ expect(csv).toContain('一致開始位置');expect(csv).not.toContain('7〜15文字目');
+ for(const position of [1,2,7,19]) expect(csv).toContain(`"${position}","一致","OK"`);
+});
+
+test('9文字を含まない箱が1個あればNG。後から同じ箱に別位置で含まれていても見つける',async({page})=>{
+ await page.goto(base);await imageMode(page);
+ await upload(page,'012345678');await upload(page,'PREFIX0123-45678END');
+ await reference(page,'X012345678');await page.locator('#judge').click();
+ await expect(page.locator('#judgment-result strong')).toHaveText('NG');
+ await expect(page.locator('#judgment-result')).toContainText('1 / 2');
+ await expect(page.locator('.mismatch-row .shelf-code')).toHaveText('PREFIX0123-45678END');
+ await expect(page.locator('.comparison-reason')).toContainText('含まれていません');
+ expect(await downloadCsv(page)).toContain('含まれていません');
+ await page.getByRole('button',{name:'2個目の箱を削除'}).click();
+ await page.locator('#shelf-target').click();await upload(page,'WRONG-FIRST-000000000-THEN-012345678');
+ await page.locator('#judge').click();await expect(page.locator('#judgment-result strong')).toHaveText('OK');
+});

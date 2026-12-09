@@ -58,3 +58,4 @@
 @media(max-width:650px){.target{min-height:44px}.reference-summary small{font-size:9px;color:#b74055}}
 @media(max-width:650px) and (max-height:600px){.viewfinder{height:92px;min-height:92px}.header{height:40px}.scan-body{padding-top:6px}.action-row .secondary-btn{top:11px}}
 .toast{width:max-content}
+@media(max-width:650px){.last-scan>div{flex:1;display:flex;flex-wrap:nowrap;min-width:0}.last-scan strong{flex-shrink:0}.last-scan span{display:block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}}
